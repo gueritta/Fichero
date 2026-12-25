@@ -289,6 +289,11 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
     return [bytesToBase64(gs.bytes.slice(8)), gs.widthBytes, gs.heightDots];
   };
 
+  // The Studio slider is 0..10 (render threshold); the printer's burn register
+  // accepts 0..5 only (probe, 2026-12-25: 6..8 -> ER). Map one onto the other.
+  const hardwareDensity = (d: number): number =>
+    Math.max(0, Math.min(5, Math.round((d * 5) / 10)));
+
   const handleSendToBridge = async () => {
     const thumbUrl = nativeCanvas ? makeThumbnailDataUrl(nativeCanvas) : undefined;
     const transportKind = printerClient.getTransportKind();
@@ -349,7 +354,7 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
         `print → ${printerClient.getTransportKind()} (${pages.length} page(s))`,
         `D${scene.density} S${scene.speed} · ${buildDensityPacketHex(scene.density)} · ${pages.length} page(s) · ${dims.wBytes}B×${dims.h} (${totalBytes.toLocaleString()} B)`
       );
-      const res = await printerClient.sendPages(pages, 1);
+      const res = await printerClient.sendPages(pages, 1, hardwareDensity(scene.density));
       if (!res.ok) throw new Error(res.error || 'print job failed');
       onLog?.('info', 'print', 'Print job accepted', `${pages.length} page(s)`);
       onLogJob({
