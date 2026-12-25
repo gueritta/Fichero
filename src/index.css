@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-desk: #111214;
+  --bg-panel: #17181c;
+  --bg-surface: #1e2026;
+  --bg-surface-hover: #262932;
+  --border-hairline: #292c34;
+  --border-strong: #3a3e49;
+  --text-primary: #eceef2;
+  --text-muted: #98a0ae;
+  --accent: #e85d2a;
+  --accent-hover: #f26c3b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-desk);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+/* Custom subtle scrollbars for studio panels */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2f333d;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #424755;
+}
+
+/* Crisp range sliders matching precision drafting tool */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: #2b2e37;
+  border-radius: 2px;
+  outline: none;
+}
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #eceef2;
+  border: 2px solid #17181c;
+  cursor: pointer;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
+}
+input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+  background: var(--accent);
+  transform: scale(1.1);
+}
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #eceef2;
+  border: 2px solid #17181c;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  input[type="range"].studio-slider {
+    height: 6px;
+  }
+  input[type="range"].studio-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+  input[type="range"].studio-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Crisp 1-bit rendering for thermal ink previews */
+.ink-crisp {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Fabric canvas wrapper alignment */
+.canvas-container {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  z-index: 20;
+}
+
+.studio-input {
+  width: 100%;
+  background-color: #111214;
+  border: 1px solid #2b2e37;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
+  color: #eceef2;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+@media (min-width: 1024px) {
+  .studio-input {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+}
+.studio-input:focus {
+  border-color: var(--accent);
+}
+.studio-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes sheetSlideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.animate-sheet-up {
+  animation: sheetSlideUp 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

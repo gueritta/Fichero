@@ -1,0 +1,6 @@
+{
+  "name": "Fichero Studio",
+  "description": "Precision 1-bit thermal label studio with Fabric.js canvas, tone curves, barcode generation, N-up sheets, variable counters, and multi-tile poster printing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
