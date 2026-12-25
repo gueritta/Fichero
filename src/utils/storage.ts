@@ -56,31 +56,45 @@ export function createDefaultScene(): LabelScene {
         id: 'el_title',
         type: 'text',
         x: 4,
-        y: 3.5,
+        y: 3,
         w: 42,
         text: 'FICHERO STUDIO',
-        size: 4.4,
+        size: 4.6,
         font: 'Plus Jakarta Sans',
         align: 'center',
         bold: true,
+        wrap: true,
         border: false,
         invert: false,
       },
       {
+        id: 'el_subtitle',
+        type: 'text',
+        x: 4,
+        y: 9.4,
+        w: 42,
+        text: '1-bit thermal label · 50 × 40 mm',
+        size: 2.1,
+        font: 'Plus Jakarta Sans',
+        align: 'center',
+        bold: false,
+        wrap: true,
+      },
+      {
         id: 'el_rule',
         type: 'shape',
+        kind: 'line',
         x: 4,
-        y: 10,
+        y: 13.2,
         w: 42,
         h: 0.5,
-        kind: 'line',
         stroke: 0.35,
       },
       {
         id: 'el_counter',
         type: 'counter',
         x: 4,
-        y: 12.2,
+        y: 15,
         w: 42,
         template: 'BATCH {n} · {date}',
         prefix: '',
@@ -92,17 +106,42 @@ export function createDefaultScene(): LabelScene {
         font: 'IBM Plex Mono',
         align: 'center',
         bold: false,
+        wrap: true,
       },
       {
         id: 'el_barcode',
         type: 'barcode',
-        x: 8,
-        y: 19,
-        w: 34,
+        x: 4,
+        y: 20,
+        w: 32,
         h: 15,
         data: '6181',
         format: 'code128',
         showText: true,
+      },
+      {
+        id: 'el_qr',
+        type: 'barcode',
+        x: 38,
+        y: 20,
+        w: 8,
+        h: 8,
+        data: 'FICHERO-6181',
+        format: 'qr',
+        showText: false,
+      },
+      {
+        id: 'el_footer',
+        type: 'text',
+        x: 4,
+        y: 35.4,
+        w: 42,
+        text: 'com.lj.fichero · 1648 dots @ 203 dpi',
+        size: 1.6,
+        font: 'IBM Plex Mono',
+        align: 'center',
+        bold: false,
+        wrap: true,
       },
     ],
   };
@@ -298,20 +337,41 @@ export function getClipboardElementCount(): number {
   }
 }
 
+export function ensureElementIds(scene: LabelScene): LabelScene {
+  if (!scene || !Array.isArray(scene.elements)) return scene;
+  let changed = false;
+  const elements = scene.elements.map((el) => {
+    if (el && typeof el.id === 'string' && el.id) return el;
+    changed = true;
+    return { ...(el as object), id: uid((el as SceneElement)?.type || 'el') } as SceneElement;
+  });
+  return changed ? { ...scene, elements } : scene;
+}
+
 export function loadPersistedScene(): LabelScene {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.scene);
     if (!raw) return createDefaultScene();
     const parsed = JSON.parse(raw);
     if (!parsed?.label?.w || !Array.isArray(parsed?.elements)) return createDefaultScene();
-    return {
+    return ensureElementIds({
       ...createDefaultScene(),
       ...parsed,
       nup: { ...createDefaultScene().nup, ...(parsed.nup || {}) },
-    };
+    } as LabelScene);
   } catch {
     return createDefaultScene();
   }
+}
+
+/** Drop the persisted scene so the next boot (or the caller) gets the built-in default. */
+export function resetPersistedScene(): LabelScene {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.scene);
+  } catch {
+    // ignore storage errors
+  }
+  return createDefaultScene();
 }
 
 export function persistScene(scene: LabelScene): void {

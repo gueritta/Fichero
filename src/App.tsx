@@ -57,9 +57,11 @@ import {
   clamp,
   createDefaultPrinterStatus,
   downloadBlob,
+  ensureElementIds,
   getClipboardElementCount,
   loadJobs,
   loadPersistedScene,
+  resetPersistedScene,
   loadSheetPresets,
   loadSnippets,
   persistScene,
@@ -106,6 +108,7 @@ import { LabelStage, MAX_ZOOM, MIN_ZOOM } from './components/LabelStage';
 import { InspectorPanel } from './components/InspectorPanel';
 import { PrintReviewModal } from './components/PrintReviewModal';
 import { PrinterInfoModal } from './components/PrinterInfoModal';
+import { printerClient } from './utils/printerClient';
 
 export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
@@ -473,7 +476,7 @@ export default function App() {
         ]);
         if (!active) return;
         if (srvScene && srvScene.label?.w && Array.isArray(srvScene.elements)) {
-          setScene(srvScene);
+          setScene(ensureElementIds(srvScene));
         }
         if (missing?.length) setMissingAssets(missing);
       } catch {
@@ -650,68 +653,71 @@ export default function App() {
     setEraserMode(false);
   }, [selectedId]);
 
-  // FR-3 Poll printer bridge on interval (only fetches when user configured a bridgeUrl)
+  // Platform-adaptive transport state (Web Bluetooth on phone / HTTP bridge on LAN)
+  const [transportKind, setTransportKind] = useState<'webble' | 'bridge'>('bridge');
+  const [, setWebBleTick] = useState(0);
+
+  // Auto-detect the transport once on boot, then poll whichever backend is active.
   const pollPrinter = useCallback(async (explicitUrl?: string) => {
     const base = (explicitUrl ?? printer.bridgeUrl).trim().replace(/\/$/, '');
-    if (!base) {
-      setPrinter((prev) => ({
-        ...prev,
-        connected: false,
-        lastChecked: Date.now(),
-        lastError: null,
-      }));
+    const kind = printerClient.getTransportKind();
+    setTransportKind(kind);
+
+    const st = await printerClient.status(base || undefined);
+    const batteryPct = st.battery;
+    if (!st.online && !base && kind === 'bridge') {
+      setPrinter((prev) => ({ ...prev, connected: false, lastChecked: Date.now(), lastError: null }));
       return;
     }
-    try {
-      const controller = new AbortController();
-      const t = window.setTimeout(() => controller.abort(), 3000);
-      const resp = await fetch(`${base}/api/printer`, { signal: controller.signal });
-      window.clearTimeout(t);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      const batteryPct = typeof data.battery === 'number' ? data.battery : typeof data.batteryPct === 'number' ? data.batteryPct : null;
-      setPrinter((prev) => ({
-        ...prev,
-        bridgeUrl: base,
-        connected: true,
-        lastChecked: Date.now(),
-        lastError: null,
-        model: data.model || 'FICHERO_6181',
-        firmware: data.firmware || data.version || null,
-        serial: data.serial || data.sn || null,
-        batteryPct,
-        density: typeof data.density === 'number' ? data.density : prev.density,
-        speed: typeof data.speed === 'number' ? data.speed : prev.speed,
-        shutTimeMin: typeof data.shutTime === 'number' ? data.shutTime : null,
-        batteryHistory:
-          batteryPct !== null
-            ? [...prev.batteryHistory.slice(-29), { t: Date.now(), pct: batteryPct }]
-            : prev.batteryHistory,
-      }));
+    setPrinter((prev) => ({
+      ...prev,
+      bridgeUrl: base,
+      connected: st.online,
+      lastChecked: Date.now(),
+      lastError: st.lastError,
+      model: st.model || prev.model || 'FICHERO_6181',
+      firmware: st.version || prev.firmware,
+      serial: st.serial || prev.serial,
+      batteryPct,
+      density: typeof st.density === 'number' ? st.density : prev.density,
+      speed: typeof st.speed === 'number' ? st.speed : prev.speed,
+      shutTimeMin: typeof st.shutTimeMin === 'number' ? st.shutTimeMin : null,
+      batteryHistory:
+        batteryPct !== null
+          ? [...prev.batteryHistory.slice(-29), { t: Date.now(), pct: batteryPct }]
+          : prev.batteryHistory,
+    }));
+    if (st.online) {
       appendLog(
         'info',
         'printer',
-        `GET ${base}/api/printer OK`,
-        `${data.model || 'FICHERO_6181'}${batteryPct !== null ? ` · ${batteryPct}%` : ''}`
+        `printer status via ${kind}`,
+        `${st.model || 'FICHERO_6181'}${batteryPct !== null ? ` · ${batteryPct}%` : ''}`
       );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unreachable';
-      setPrinter((prev) => ({
-        ...prev,
-        connected: false,
-        lastChecked: Date.now(),
-        lastError: msg,
-      }));
-      appendLog('error', 'printer', `GET ${base}/api/printer failed`, msg);
+    } else if (st.lastError) {
+      appendLog('warn', 'printer', `printer status failed via ${kind}`, st.lastError);
     }
   }, [printer.bridgeUrl, appendLog]);
 
+  // Detect once: Web Bluetooth (phone) vs HTTP bridge (desktop/LAN), then poll.
   useEffect(() => {
-    if (!printer.bridgeUrl.trim()) return;
-    pollPrinter();
+    let stop = false;
+    (async () => {
+      const choice = await printerClient.detect();
+      if (stop) return;
+      setTransportKind(choice.kind);
+      if (choice.kind === 'bridge') {
+        setPrinter((prev) => ({ ...prev, bridgeUrl: choice.bridgeUrl || prev.bridgeUrl }));
+      }
+      appendLog('info', 'printer', `transport: ${choice.kind}`, choice.reason);
+      await pollPrinter();
+    })();
     const id = window.setInterval(() => pollPrinter(), 15000);
-    return () => window.clearInterval(id);
-  }, [printer.bridgeUrl, pollPrinter]);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, [pollPrinter, appendLog]);
 
   // Restore history node (FR-5)
   const restoreHistoryNode = useCallback(
@@ -1501,25 +1507,20 @@ export default function App() {
     if (cropMode) setCropMode(false);
     if (eraserMode) setEraserMode(false);
 
+    const kind = printerClient.getTransportKind();
     const base = printer.bridgeUrl.trim().replace(/\/$/, '');
-    if (base) {
+    if (kind === 'bridge' && base) {
       setCancellingPrint(true);
-      const controller = new AbortController();
-      const t = window.setTimeout(() => controller.abort(), 3000);
       try {
-        const resp = await fetch(`${base}/api/cancel`, {
-          method: 'POST',
-          signal: controller.signal,
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        appendLog('warn', 'print', `POST ${base}/api/cancel OK`, 'Print job cancelled');
+        const res = await printerClient.cancel();
+        if (!res.ok) throw new Error(res.error || 'cancel failed');
+        appendLog('warn', 'print', 'POST /api/cancel OK', 'Print job cancelled');
         showToast('Print cancel sent to printer bridge');
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        appendLog('error', 'print', `POST ${base}/api/cancel failed`, msg);
+        appendLog('error', 'print', 'POST /api/cancel failed', msg);
         showToast(`Cancel failed: ${msg}`);
       } finally {
-        window.clearTimeout(t);
         setCancellingPrint(false);
       }
       return;
@@ -2587,6 +2588,8 @@ export default function App() {
           } catch {
             // ignore
           }
+          printerClient.setChoice('bridge', url);
+          setTransportKind('bridge');
           setPrinter((prev) => ({ ...prev, bridgeUrl: url }));
           pollPrinter(url);
           showToast(url ? 'Updated bridge URL' : 'Switched to offline export mode');
@@ -2600,6 +2603,32 @@ export default function App() {
           setPrinter((prev) => ({ ...prev, lowBatteryThreshold: pct }));
         }}
         onPollNow={() => pollPrinter()}
+        transportKind={transportKind}
+        webBleSupported={printerClient.isWebBleSupported()}
+        webBleConnected={printerClient.isWebBleConnected()}
+        onConnectWebBle={async () => {
+          try {
+            await printerClient.connectWebBle();
+            setWebBleTick((n) => n + 1);
+            showToast('Printer connected (Web Bluetooth)');
+            await pollPrinter();
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Web Bluetooth connect failed');
+          }
+        }}
+        onUseWebBle={() => {
+          printerClient.setChoice('webble');
+          setTransportKind('webble');
+          setWebBleTick((n) => n + 1);
+          showToast('Transport: Web Bluetooth');
+          void pollPrinter();
+        }}
+        onUseBridge={() => {
+          printerClient.setChoice('bridge', printer.bridgeUrl);
+          setTransportKind('bridge');
+          showToast('Transport: HTTP bridge');
+          void pollPrinter();
+        }}
       />
 
       {/* Toast Notification */}

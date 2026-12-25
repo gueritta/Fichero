@@ -9,6 +9,13 @@ interface PrinterInfoModalProps {
   onSaveBridgeUrl: (url: string) => void;
   onSaveThreshold: (pct: number) => void;
   onPollNow: () => void;
+  /** Which backend the auto-detect picked (webble = phone, bridge = LAN box). */
+  transportKind?: 'webble' | 'bridge';
+  webBleSupported?: boolean;
+  webBleConnected?: boolean;
+  onConnectWebBle?: () => void;
+  onUseWebBle?: () => void;
+  onUseBridge?: () => void;
 }
 
 export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
@@ -18,6 +25,12 @@ export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
   onSaveBridgeUrl,
   onSaveThreshold,
   onPollNow,
+  transportKind = 'bridge',
+  webBleSupported = false,
+  webBleConnected = false,
+  onConnectWebBle,
+  onUseWebBle,
+  onUseBridge,
 }) => {
   const [urlDraft, setUrlDraft] = useState(status.bridgeUrl);
 
@@ -44,9 +57,13 @@ export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#292c34]">
           <div>
-            <h2 className="text-[15px] font-semibold text-[#eceef2]">Printer Bridge</h2>
+            <h2 className="text-[15px] font-semibold text-[#eceef2]">Printer Connection</h2>
             <p className="text-[11px] text-[#98a0ae]">
-              {status.connected ? 'Connected to hardware bridge' : 'Offline · local PNG / GS v 0 export ready'}
+              {status.connected
+                ? transportKind === 'webble'
+                  ? 'Connected over Web Bluetooth (this device)'
+                  : 'Connected to hardware bridge'
+                : 'Offline · local PNG / GS v 0 export ready'}
             </p>
           </div>
           <button
@@ -59,6 +76,54 @@ export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
+          <div className="p-3 rounded-lg bg-[#111214] border border-[#292c34] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-[#98a0ae]">Connection</span>
+              <span className="text-[11px] font-mono text-[#eceef2]">
+                {transportKind === 'webble' ? 'Web Bluetooth' : 'HTTP bridge'}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onUseWebBle}
+                disabled={!webBleSupported}
+                className={`flex-1 px-2 py-1.5 rounded text-[11px] ${
+                  transportKind === 'webble'
+                    ? 'bg-[#e85d2a] text-white'
+                    : 'bg-[#262932] text-[#eceef2] hover:bg-[#323642]'
+                } disabled:opacity-40`}
+              >
+                Web Bluetooth
+              </button>
+              <button
+                type="button"
+                onClick={onUseBridge}
+                className={`flex-1 px-2 py-1.5 rounded text-[11px] ${
+                  transportKind === 'bridge'
+                    ? 'bg-[#e85d2a] text-white'
+                    : 'bg-[#262932] text-[#eceef2] hover:bg-[#323642]'
+                }`}
+              >
+                HTTP bridge
+              </button>
+            </div>
+            {!webBleSupported && (
+              <p className="text-[10px] text-[#7f8796]">
+                This browser has no Web Bluetooth (use Chrome/Android, or the HTTP bridge).
+              </p>
+            )}
+            {transportKind === 'webble' && (
+              <button
+                type="button"
+                onClick={onConnectWebBle}
+                className="w-full px-2 py-1.5 rounded bg-[#262932] hover:bg-[#323642] text-[11px] text-[#eceef2]"
+              >
+                {webBleConnected ? 'Re-pick printer…' : 'Connect printer…'}
+              </button>
+            )}
+          </div>
+
           <div className="space-y-1.5">
             <label className="text-[11px] text-[#98a0ae] block">Local bridge URL</label>
             <div className="flex gap-2">
@@ -66,7 +131,7 @@ export const PrinterInfoModal: React.FC<PrinterInfoModalProps> = ({
                 type="text"
                 value={urlDraft}
                 onChange={(e) => setUrlDraft(e.target.value)}
-                placeholder="http://localhost:8765"
+                placeholder="http://127.0.0.1:8096"
                 className="studio-input font-mono text-[11px]"
               />
               <button

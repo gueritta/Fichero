@@ -12,6 +12,7 @@ import {
   resolveCounterText,
 } from '../engine/thermalEngine';
 import { downloadBlob } from '../utils/storage';
+import { printerClient } from '../utils/printerClient';
 import {
   buildDensityPacketHex,
   buildGsV0HeaderHex,
@@ -42,6 +43,15 @@ interface PrintReviewModalProps {
   onLog?: (level: StudioLogLevel, source: StudioLogSource, message: string, detail?: string) => void;
   onTelemetry?: (t: PacketTelemetry) => void;
   onToast: (msg: string) => void;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
 }
 
 export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
@@ -268,71 +278,94 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
     onToast(`Exported raw GS v 0 raster (${(gs.bytes.length / 1024).toFixed(1)} KB)`);
   };
 
+  // Our bridge's /print-pages takes the RAW 1-bit raster (wBytes*height,
+  // MSB-first, 1=black) and builds the GS v 0 header itself. encodeGsV0()
+  // returns header+payload, so strip the 8-byte header before base64.
+  const rasterPage = (canvas: HTMLCanvasElement): [string, number, number] => {
+    const gs = encodeGsV0(canvas);
+    if (gs.widthBytes !== Math.ceil(canvas.width / 8) || gs.heightDots !== canvas.height) {
+      throw new Error('Raster geometry mismatch');
+    }
+    return [bytesToBase64(gs.bytes.slice(8)), gs.widthBytes, gs.heightDots];
+  };
+
   const handleSendToBridge = async () => {
-    if (!nativeCanvas) return;
-    const thumbUrl = makeThumbnailDataUrl(nativeCanvas);
-    if (!printer.bridgeUrl.trim() || !printer.connected) {
+    const thumbUrl = nativeCanvas ? makeThumbnailDataUrl(nativeCanvas) : undefined;
+    const transportKind = printerClient.getTransportKind();
+    const webbleConnected = printerClient.isWebBleConnected();
+    const ready = transportKind === 'webble' ? webbleConnected : Boolean(printer.bridgeUrl.trim()) && printer.connected;
+    if (!ready) {
       onLogJob({
         copies,
         mode: mode === 'divide' ? 'divide' : scene.nup.enabled ? 'nup' : copies > 1 && counterEl ? 'batch' : 'single',
         status: 'queued',
         widthDots: dims.w,
         heightDots: dims.h,
-        note: 'Staged in local queue (bridge offline)',
+        note: 'Staged in local queue (printer offline)',
         thumbUrl,
       });
-      onToast('Added to print queue — configure a bridge URL or download 1-bit PNG / GS v 0');
+      onToast(
+        transportKind === 'webble'
+          ? 'Not connected — tap Connect (Printer) then try again, or download 1-bit PNG / GS v 0'
+          : 'Added to print queue — configure a bridge URL or download 1-bit PNG / GS v 0'
+      );
       onClose();
       return;
     }
 
     try {
       setBusy(true);
-      const endpoint = mode === 'divide' ? `${printer.bridgeUrl.replace(/\/$/, '')}/print-pages` : `${printer.bridgeUrl.replace(/\/$/, '')}/api/print`;
-      const payload =
-        mode === 'divide'
-          ? {
-              density: scene.density,
-              speed: scene.speed,
-              pages: divideTiles.map((t) => {
-                const gs = encodeGsV0(t.canvas);
-                return { row: t.row, col: t.col, wBytes: gs.widthBytes, h: gs.heightDots };
-              }),
-            }
-          : {
-              scene,
-              copies,
-              density: scene.density,
-              speed: scene.speed,
-            };
+      let pages: Array<[string, number, number]>;
+      if (mode === 'divide' && divideTiles.length > 0) {
+        pages = divideTiles.map((t) => rasterPage(t.canvas));
+      } else if (counterEl && copies > 1) {
+        // The bridge has no counter concept: stamp each copy client-side.
+        pages = [];
+        for (let i = 0; i < copies; i++) {
+          const res = await renderScene(scene, {
+            scaleFactor: 1.0,
+            copyIndex: i,
+            serialNumber: printer.serial,
+          });
+          pages.push(rasterPage(res.canvas));
+        }
+      } else {
+        const res = await renderScene(scene, {
+          scaleFactor: 1.0,
+          copyIndex: previewCopyIdx,
+          serialNumber: printer.serial,
+        });
+        const page = rasterPage(res.canvas);
+        pages = Array.from({ length: copies }, () => page);
+      }
+
+      const endpoint = "printerClient.sendPages";
+      const payload = { pages, copies: 1 };
+      const totalBytes = pages.reduce((sum, p) => sum + p[1] * p[2], 0);
 
       onLog?.(
         'packet',
         'print',
-        `POST ${endpoint}`,
-        `D${scene.density} S${scene.speed} · ${buildDensityPacketHex(scene.density)} · ${dims.wBytes}B×${dims.h} (${dims.gsBytes.toLocaleString()} B)`
+        `print → ${printerClient.getTransportKind()} (${pages.length} page(s))`,
+        `D${scene.density} S${scene.speed} · ${buildDensityPacketHex(scene.density)} · ${pages.length} page(s) · ${dims.wBytes}B×${dims.h} (${totalBytes.toLocaleString()} B)`
       );
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      onLog?.('info', 'print', 'Print job accepted by bridge', `${copies} copy/copies`);
+      const res = await printerClient.sendPages(pages, 1);
+      if (!res.ok) throw new Error(res.error || 'print job failed');
+      onLog?.('info', 'print', 'Print job accepted', `${pages.length} page(s)`);
       onLogJob({
         copies,
         mode: mode === 'divide' ? 'divide' : scene.nup.enabled ? 'nup' : 'single',
         status: 'sent',
         widthDots: dims.w,
         heightDots: dims.h,
-        note: `Sent to bridge (density ${scene.density})`,
+        note: `Sent via ${transportKind} (density ${scene.density})`,
         thumbUrl,
       });
-      onToast(`Sent ${mode === 'divide' ? `${divideTiles.length} tiles` : `${copies} label(s)`} to printer bridge`);
+      onToast(`Sent ${mode === 'divide' ? `${divideTiles.length} tiles` : `${copies} label(s)`} to printer`);
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      onLog?.('error', 'print', 'Bridge send failed', msg);
+      onLog?.('error', 'print', 'Print send failed', msg);
       onLogJob({
         copies,
         mode: mode === 'divide' ? 'divide' : 'single',
@@ -342,7 +375,7 @@ export const PrintReviewModal: React.FC<PrintReviewModalProps> = ({
         note: msg,
         thumbUrl,
       });
-      onToast(`Bridge send failed: ${msg}`);
+      onToast(`Print send failed: ${msg}`);
     } finally {
       setBusy(false);
     }

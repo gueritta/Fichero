@@ -108,6 +108,6 @@ export const CLI_HELP_LINES = [
   'Presets:   preset | preset save <name> | preset load <name> | preset del <name>',
   'Jobs:      preview | print [--copies N] | fit | assets | assets gc | export json',
   'Scene:     ls | select <id|none> | set <id> x=5 y=10 w=30 h=12 | add text "Hello"',
-  '           add counter | add qr "data" | add barcode "data" | del <id>',
+  '           add counter | add qr "data" | add barcode "data" | del <id> | reset',
   'Console:   clear | help',
 ];
